@@ -1,0 +1,127 @@
+-- Industrialist Placement Test v3
+-- Fixes: grid snap on startPos so drills land correctly
+
+local Players           = cloneref(game:GetService("Players"))
+local RunService        = cloneref(game:GetService("RunService"))
+local UserInputService  = cloneref(game:GetService("UserInputService"))
+local ReplicatedStorage = cloneref(game:GetService("ReplicatedStorage"))
+local Camera            = workspace.CurrentCamera
+local LocalPlayer       = Players.LocalPlayer
+
+repeat task.wait(0.5) until
+    LocalPlayer.Character and
+    LocalPlayer.Character:FindFirstChild("HumanoidRootPart") and
+    ReplicatedStorage:FindFirstChild("PlacementSystem") and
+    ReplicatedStorage.PlacementSystem:FindFirstChild("PlaceBind")
+
+local PlaceBind = ReplicatedStorage.PlacementSystem.PlaceBind
+local Buildings = ReplicatedStorage.PlacementSystem.Buildings
+local GRID      = 12
+
+-- ============================================================
+-- HELPERS
+-- ============================================================
+local function snapToGrid(pos)
+    return Vector3.new(
+        math.round(pos.X / GRID) * GRID,
+        pos.Y,
+        math.round(pos.Z / GRID) * GRID
+    )
+end
+
+local function getModel(folder, name)
+    local f = Buildings:FindFirstChild(folder)
+    if not f then return nil end
+    return f:FindFirstChild(name)
+end
+
+local function place(folder, name, cf)
+    local model = getModel(folder, name)
+    if not model then print("[v3] Not found: "..name); return false end
+    local ok, err = pcall(function()
+        PlaceBind:InvokeServer(model, cf)
+    end)
+    if not ok then print("[v3] Failed: "..tostring(err)) end
+    return ok
+end
+
+-- ============================================================
+-- TEST: Place 5 CoalDrills in a clean row
+-- ============================================================
+local function runTest()
+    local char = LocalPlayer.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+
+    local camRight = Camera.CFrame.RightVector
+    local right    = Vector3.new(camRight.X, 0, camRight.Z).Unit
+    local startPos = snapToGrid(root.Position) -- 👈 THE FIX
+
+    print("[v3] Placing 5 CoalDrills...")
+    print("[v3] Snapped origin:", startPos.X, startPos.Z)
+    print("[v3] Right direction:", math.floor(right.X*10)/10, math.floor(right.Z*10)/10)
+
+    local placed = 0
+    for i = 0, 4 do
+        local pos = startPos + right * (i * GRID)
+        local cf  = CFrame.new(pos.X, startPos.Y, pos.Z)
+        local ok  = place("Extractors", "CoalDrill", cf)
+        if ok then placed += 1 end
+        print(string.format("[%d/5] CoalDrill at X=%.0f Z=%.0f — %s",
+            i+1, pos.X, pos.Z, ok and "✓" or "✗"))
+        task.wait(0.5)
+    end
+    print(string.format("[v3] Done — %d/5 placed", placed))
+end
+
+-- ============================================================
+-- FLY
+-- ============================================================
+local _flyBV, _flyConn, flyOn = nil, nil, false
+
+local function enableFly()
+    if _flyBV then return end
+    local root = LocalPlayer.Character and
+                 LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+    _flyBV = Instance.new("BodyVelocity")
+    _flyBV.MaxForce = Vector3.new(1e9,1e9,1e9)
+    _flyBV.Velocity = Vector3.zero
+    _flyBV.Parent   = root
+    _flyConn = RunService.RenderStepped:Connect(function()
+        if not flyOn or not _flyBV then return end
+        local spd = 60
+        local t   = Vector3.zero
+        local UIS = UserInputService
+        if UIS:IsKeyDown(Enum.KeyCode.W)           then t += Camera.CFrame.LookVector  * spd end
+        if UIS:IsKeyDown(Enum.KeyCode.S)           then t -= Camera.CFrame.LookVector  * spd end
+        if UIS:IsKeyDown(Enum.KeyCode.A)           then t -= Camera.CFrame.RightVector * spd end
+        if UIS:IsKeyDown(Enum.KeyCode.D)           then t += Camera.CFrame.RightVector * spd end
+        if UIS:IsKeyDown(Enum.KeyCode.Space)       then t += Vector3.yAxis * spd end
+        if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then t -= Vector3.yAxis * spd end
+        _flyBV.Velocity = _flyBV.Velocity:Lerp(t, 0.15)
+    end)
+end
+
+local function disableFly()
+    flyOn = false
+    if _flyConn then pcall(function() _flyConn:Disconnect() end); _flyConn = nil end
+    if _flyBV then
+        pcall(function() _flyBV.Velocity = Vector3.zero end)
+        task.delay(0.1, function() pcall(function() _flyBV:Destroy() end); _flyBV = nil end)
+    end
+end
+
+-- F = fly, G = test placement
+UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if input.KeyCode == Enum.KeyCode.F then
+        flyOn = not flyOn
+        if flyOn then enableFly() else disableFly() end
+        print("[v3] Fly: "..(flyOn and "ON" or "OFF"))
+    elseif input.KeyCode == Enum.KeyCode.G then
+        task.spawn(runTest)
+    end
+end)
+
+print("[v3] Loaded — F = Fly | G = Place 5 CoalDrills (snap fix)")
